@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Origin B - UXSS probe</title>
+<style>
+body{font:16px/1.6 system-ui,-apple-system,sans-serif;margin:0;padding:22px;
+background:#0d2818;color:#e8f5e9}
+a{display:block;padding:18px;margin:14px 0;background:#13351f;border:1px solid #2a5c3a;
+border-radius:12px;color:#8fd9a8;text-decoration:none;word-break:break-all}
+h1{font-size:21px}h2{font-size:16px;color:#7fae8f;margin-top:26px}
+code{background:#000;padding:2px 6px;border-radius:4px;word-break:break-all}
+p{color:#a9c9b4}
+</style>
+</head>
+<body>
+<h1>ORIGIN B &mdash; the victim origin</h1>
+<p>This is a real rendered document on <code id="o"></code>. The redirect chain
+below is served by a <b>different origin</b>, which the attacker controls.</p>
+
+<p>Tap a link. You leave this page, run a chain of HTTP 302s on the attacker's
+origin, and the chain ends with <code>Location: javascript:</code>.</p>
+
+<a class="go" href="/r?m=js">default (random 9-15 hops, 1000ms)</a>
+<a class="go" href="/r?m=js&n=5&d=0">n=5 d=0</a>
+<a class="go" href="/r?m=js&n=9&d=1000">n=9 d=1000</a>
+<a class="go" href="/r?m=js&n=15&d=2000">n=15 d=2000</a>
+<a class="go" href="/r?m=plain">control: chain ends normally</a>
+
+<h2>Reading the result</h2>
+<p>Probe reports <b id="o2"></b> &rarr; the script executed in an origin the
+attacker does not own. That is UXSS.</p>
+<p>Probe reports the attacker origin &rarr; no cross-origin inheritance; the
+finding stays at "follows a redirect into javascript:".</p>
+
+<h2>Attacker origin currently in use</h2>
+<p><code id="chain"></code></p>
+<p>To point this page at a different chain host, append
+<code>?a=https://host.example</code> to this page's URL.</p>
+
+<script>
+(function(){
+  // Chain host is supplied via ?a= so this static page never needs editing.
+  var CHAIN = new URLSearchParams(location.search).get('a') ||
+              'https://opposite-mpegs-glasses-numbers.trycloudflare.com';
+  document.getElementById('o').textContent  = location.origin;
+  document.getElementById('o2').textContent = location.origin;
+  document.getElementById('chain').textContent = CHAIN;
+  var links = document.querySelectorAll('a.go');
+  for (var i = 0; i < links.length; i++) {
+    links[i].href = CHAIN + links[i].getAttribute('href');
+  }
+})();
+</script>
+</body>
+</html>
