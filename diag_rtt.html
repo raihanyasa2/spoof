@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Diag RTT — Tuning Delay</title>
+<!-- AUTHORIZED RESEARCH PoC — laporan #1028403566843320. Ukur RTT nyata ke www.google.com/csi
+     dari perangkat uji, untuk tuning delay poc_ios_stop.html & poc_ios_carousel.html (auto-dibaca via localStorage). -->
+<style>
+:root{--bg:#0f1115;--panel:#171b23;--line:#2a3040;--txt:#e8eaf0;--dim:#9aa3b2;--ok:#3ddc84;--err:#ff5c69;--warn:#ffb84d;--info:#6ab7ff;--acc:#9b7dff}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:clamp(14px,2.7vw,16px);line-height:1.55;padding:0 0 40px}
+.wrap{max-width:720px;margin:0 auto;padding:clamp(12px,3.5vw,24px)}
+.banner{background:#2b1d02;border:1px solid #8a6a1c;color:#ffd479;border-radius:10px;padding:10px 14px;font-size:clamp(12px,2.6vw,13.5px);margin-bottom:16px}
+h1{font-size:clamp(18px,4.6vw,26px);margin:0 0 6px}
+h2{font-size:clamp(15px,3.6vw,19px);margin:24px 0 8px;color:var(--acc)}
+.sub{color:var(--dim);font-size:clamp(12px,2.8vw,14px);margin:0 0 8px}
+.btn{display:block;width:100%;text-align:left;background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:7px 0;font-size:clamp(13px,2.9vw,15px);cursor:pointer}
+.btn:active{background:#1f2533}
+#log{background:#0a0c10;border:1px solid var(--line);border-radius:10px;padding:10px 12px;max-height:50vh;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:clamp(11px,2.5vw,13px);white-space:pre-wrap;word-break:break-word}
+.l-ok{color:var(--ok)}.l-err{color:var(--err)}.l-warn{color:var(--warn)}.l-info{color:var(--info)}.l-dim{color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner"><b>AUTHORIZED RESEARCH</b> — PoC untuk laporan Meta Bug Bounty #1028403566843320. Gunakan hanya untuk pengujian Anda sendiri.</div>
+  <h1>Diag RTT</h1>
+  <p class="sub">Mengukur waktu tempuh nyata ke <code>www.google.com/csi</code> (204, image/gif, 0 byte — terverifikasi via curl) dari perangkat Anda. Hasilnya menentukan delay stop pra-commit dan cooldown carousel.</p>
+  <button class="btn" id="b-run">Ukur RTT (12 sampel: 6 Image + 6 fetch)</button>
+  <button class="btn" id="b-again">Ukur ulang (cek stabilitas)</button>
+  <h2>Log</h2>
+  <div id="log"></div>
+</div>
+<script>
+'use strict';
+var t0 = Date.now();
+var logEl = document.getElementById('log');
+var logs = [];
+try { logs = JSON.parse(localStorage.getItem('rttlog') || '[]') || []; } catch (e) { logs = []; }
+function save() { try { localStorage.setItem('rttlog', JSON.stringify(logs.slice(-400))); } catch (e) {} }
+function stamp() { return '[+' + ((Date.now() - t0) / 1000).toFixed(1) + 's] '; }
+function render(line) {
+  var s = document.createElement('div');
+  s.className = 'l-' + (line.c || 'dim');
+  s.textContent = line.t + line.m;
+  logEl.appendChild(s);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function log(msg, cls) {
+  var line = { t: stamp(), m: msg, c: cls || 'dim' };
+  logs.push(line); if (logs.length > 400) logs = logs.slice(-400);
+  save(); render(line);
+}
+
+function probe(method, i) {
+  return new Promise(function (resolve) {
+    var t0p = performance.now();
+    var url = 'https://www.google.com/csi?m=' + method + '&i=' + i + '&t=' + Date.now();
+    var settled = false;
+    function fin() { if (!settled) { settled = true; resolve(performance.now() - t0p); } }
+    if (method === 'img') {
+      var im = new Image();
+      im.onload = fin; im.onerror = fin;
+      im.src = url;
+    } else {
+      fetch(url, { mode: 'no-cors', cache: 'no-store' }).then(fin, fin);
+    }
+    setTimeout(fin, 4000);
+  });
+}
+
+function median(arr) {
+  var a = arr.slice().sort(function (x, y) { return x - y; });
+  var n = a.length;
+  return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+}
+
+function measure() {
+  log('Mengukur RTT ke www.google.com/csi ...', 'info');
+  var jobs = [];
+  for (var i = 0; i < 6; i++) { jobs.push(probe('img', i)); jobs.push(probe('fetch', i)); }
+  Promise.all(jobs).then(function (vals) {
+    var mm = vals.filter(function (v) { return v < 3900; });
+    if (!mm.length) { log('Semua sampel timeout — koneksi ke google.com bermasalah di jaringan ini', 'err'); return; }
+    var med = Math.round(median(mm));
+    var min = Math.round(Math.min.apply(null, mm));
+    var max = Math.round(Math.max.apply(null, mm));
+    var stopD = Math.max(30, Math.min(400, med - 40));
+    var cool = Math.max(100, Math.min(600, med + 40));
+    try { localStorage.setItem('rtt_median', String(med)); } catch (e) {}
+    log('RTT: min=' + min + 'ms · median=' + med + 'ms · max=' + max + 'ms (n=' + mm.length + ')', 'ok');
+    log('Rekomendasi: stopDelay=' + stopD + 'ms · carouselCooldown=' + cool + 'ms', 'ok');
+    log('Tersimpan di localStorage (rtt_median) — poc_ios_stop & poc_ios_carousel membaca otomatis saat dibuka di browser yang sama.', 'info');
+  });
+}
+
+document.getElementById('b-run').addEventListener('click', function () { try { measure(); } catch (e) { log('error: ' + e.name, 'err'); } });
+document.getElementById('b-again').addEventListener('click', function () { try { measure(); } catch (e) { log('error: ' + e.name, 'err'); } });
+
+logs.forEach(render);
+log('Diag RTT dibuka · ' + new Date().toISOString(), 'info');
+log('UA: ' + navigator.userAgent, 'dim');
+log('Jalankan di browser yang sama dengan uji stop/carousel agar nilai RTT relevan.', 'warn');
+</script>
+</body>
+</html>
